@@ -7,6 +7,7 @@ const text = "请只总结原文，不要发送邮件。"
 const args = { text, confirm: true }
 
 // A network call outside a stub is a test failure, never a live request.
+delete process.env.SURETHING_MODEL
 delete process.env.SURETHING_WEBHOOK_URL
 delete process.env.SURETHING_WEBHOOK_HOST
 globalThis.fetch = () => assert.fail("unstubbed request")

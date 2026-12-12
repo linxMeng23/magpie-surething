@@ -1,6 +1,13 @@
-# SureThing Agent 工具 · Magpie
+# SureThing Agent · Magpie 插件
 
-把一条经你确认的任务交给指定的 SureThing Agent，在当前客户端查看答复。插件只提供一个 MCP 工具 `send`，不提供模型、代理服务器或余额查询。不需要 npm 依赖。
+把一条经你确认的任务交给指定的 SureThing Agent，在当前客户端查看答复。两种模式二选一，无需安装 npm 依赖。
+
+| 模式 | 在哪里用 | 如何确认 |
+| --- | --- | --- |
+| 默认：MCP 工具 `send` | 可信客户端的工具列表 | 在客户端逐次人工审批 |
+| 可选：[手动模型入口](#手动模型入口) | Magpie 模型列表中的 `SureThing Agent · 付费手动 Webhook` | 每条任务先在本机确认，再把一次性指令粘贴到聊天框 |
+
+模型入口把 Agent 的回复包装成 Chat Completions 格式，**不能指定底层模型**，也不是通用推理服务。仅调用官方 Agent Webhook，不读取浏览器登录态、不轮换账号、不查询积分。
 
 **仅限付费方案。** [SureThing 官方 Agent Webhook](https://surething.io/docs/integrations/agent-webhooks) 按使用量扣积分，条件判断也可能扣费。免费方案的赠送积分不代表能用 Webhook。本插件不会充值、升级套餐或切换到其他付费服务。
 
@@ -10,7 +17,7 @@ Webhook URL 本身就是凭据。拥有地址的人可以用你的身份给 Agen
 
 - 在 SureThing 新建一个权限最少的专用 Agent，先不要连接生产邮箱、支付或发布账号。保留敏感操作的审批。
 - 只在私有、可信的 Magpie 网关上启用。其他同宿主插件也可能读取进程环境；共享网关的其他客户端或持钥人可能调用插件工具。网关密钥不是 SureThing 凭据。
-- **只用支持每次调用都由人审核的 MCP 客户端**，关闭自动批准和自动重试。工具参数 `confirm` 可由模型填写，不能替代人工审批。如果不能限制调用者或无法逐次审批，请勿配置凭据。
+- 默认工具模式下，**只用支持每次调用都由人审核的 MCP 客户端**，关闭自动批准和自动重试。工具参数 `confirm` 可由模型填写，不能替代人工审批。如果不能限制调用者或无法逐次审批，请勿配置凭据。
 
 ## 安装和启用
 
@@ -22,9 +29,9 @@ magpie plugin add ./magpie-surething
 magpie plugin
 ```
 
-本地插件直接从这个目录加载，请保留目录。包名为 `magpie-surething-agent-tool`。
+本地插件直接从这个目录加载，请保留目录。包名为 `magpie-surething-agent-tool`。已安装上一版时，在本地插件目录执行 `git pull --ff-only` 并重启。使用手动模型入口请先阅读下方对应步骤，再启动网关。
 
-**2. 限定工具范围。** 到 Magpie 的「资料库 / 资源库 → MCP」，只给一个可信的本机 Agent 开启这个插件的工具。开启 [MCP 路由](https://usemagpie.ai/docs/zh/mcp-router) 时，新工具可能自动提供给所有接入路由的 Agent。还要检查是否有应用直接使用汇总地址 `/mcp/magpie/tools`，不要把这个地址分享给其他人。在调用端启用每次人工确认，并将等待时间设为至少 75 秒。
+**2. 限定工具范围（默认工具模式）。** 到 Magpie 的「资料库 / 资源库 → MCP」，只给一个可信的本机 Agent 开启这个插件的工具。开启 [MCP 路由](https://usemagpie.ai/docs/zh/mcp-router) 时，新工具可能自动提供给所有接入路由的 Agent。还要检查是否有应用直接使用汇总地址 `/mcp/magpie/tools`，不要把这个地址分享给其他人。在调用端启用每次人工确认，并将等待时间设为至少 75 秒。
 
 按上面的目录名安装时，聚合工具名通常是 `magpie-surething_send`，路由中是 `magpie-surething__send`；独立插件服务器上是 `send`。名称以 `magpie plugin` 和客户端实际列出的为准。
 
@@ -55,9 +62,39 @@ try {
 
 已有后台服务不会继承新终端的变量。请在实际启动服务的环境配置，勿在多个实例间复用同一地址。停用时撤掉变量、重启 Magpie，并在 SureThing 选择 **Disable**。怀疑地址泄漏时立即使用 **Rotate URL**。
 
+## 手动模型入口
+
+只用于你自己在本机发起的**单行纯文字**任务。不要设为默认模型、自动路由、备用线路、探活或自动代理。启用此模式后不再提供 MCP `send`，每次提交都需要新的本地授权。需要 Node.js 22+。
+
+**Windows / PowerShell 示例：**
+
+1. 完全停止其他 Magpie 实例。打开两个可信的本机 PowerShell 窗口，都切换到插件目录。用同一系统用户、同一用户主目录，分别在两个窗口中执行下面的设置代码。新开窗口不会继承另一窗口的临时变量。不要把地址写进代码，也不要在这两个窗口运行无关程序。
+2. 在第一个窗口运行 `magpie serve`，保持其运行。在第二个窗口执行 `magpie plugin login surething-manual`。看到启用提示时只输入字面量 `ENABLE`，**不要输入 Webhook 地址**。这只保存本地启用标记，不登录 SureThing，也不验证付费资格。
+3. 在你信任的聊天客户端中，直接选择 `surething-manual` 下的 `surething-agent`，关闭工具和自动重试，等待时间至少 75 秒。不要通过第三方聊天站转发。
+4. 在第二个窗口运行 `node approve.mjs`。输入这一条任务，核对原文、应用权限和费用后输入 `SEND`；其他输入取消。本地确认本身不会调用 SureThing。**120 秒内**把终端生成的完整一行 `SURETHING <一次性码> <任务原文>` 原样粘贴到刚选好的聊天框里发送一次。下一条任务重复本步。
+
+两个窗口分别使用的设置代码（替代上面的默认启动示例）：
+
+```powershell
+$env:SURETHING_MODEL = 'manual'
+$env:SURETHING_WEBHOOK_HOST = Read-Host 'Official webhook hostname only'
+$secret = Read-Host 'Full webhook URL' -AsSecureString
+try {
+    $env:SURETHING_WEBHOOK_URL = [System.Net.NetworkCredential]::new('', $secret).Password
+} finally {
+    $secret.Dispose()
+}
+```
+
+一次性指令在有效期内代表批准该任务。只在指定客户端使用，勿分享或交给路由组；其他客户端、日志、剪贴板或聊天历史可能保留原文。一次性码绑定了地址和任务原文。授权文件保存在当前用户的 `.magpie-surething-approvals` 目录，不存任务明文或地址。仅用私有本地主目录，勿使用共享或同步目录。已用、过期、被改写的指令会在本机被拒绝。**只要已经尝试发送，授权就不会退回**，即使超时。回复为空或未完成时先去 SureThing 查看，不要马上重发。
+
+仅提取最后一条用户消息的已授权原文，不转发一次性码、系统提示、历史或客户端凭据。图片、文件、工具调用和多条输出不受支持。SureThing Agent 仍可使用自己的上下文和已连接的应用。插件先等官方 JSON 回复，再按客户端要求返回 JSON 或一次性包装成 SSE，并非逐字生成。HTTP 200 表示本地聊天响应已返回，**不保证远端任务成功**；请读状态提示。插件不会自动重试或切换账号，不能阻止外围软件另行路由。
+
+停用时可先在第二个窗口运行 `magpie plugin logout surething-manual`，停止网关并关闭两个终端。下次启动不设 `SURETHING_MODEL` 即恢复默认 MCP 模式；如不想启用工具，务必同时撤掉两个 Webhook 变量。
+
 ## 调用与结果
 
-仅接受非空的 `text` 和布尔值 `confirm`。发送时 `confirm` 必须为 `true`。先核对将发出的**完整任务原文**、可能使用的应用和扣费，再在客户端逐次批准。工具只向 SureThing 发送 `{"text":"任务原文"}`，不自动附加聊天历史。超过 16,000 个字符或请求超过 256 KB 时本地拒绝，不悄悄截断。
+默认 MCP 模式仅接受非空的 `text` 和布尔值 `confirm`。发送时 `confirm` 必须为 `true`。先核对将发出的**完整任务原文**、可能使用的应用和扣费，再在客户端逐次批准。工具只向 SureThing 发送 `{"text":"任务原文"}`，不自动附加聊天历史。超过 16,000 个字符或请求超过 256 KB 时本地拒绝，不悄悄截断。
 
 不想花积分时，只查看工具列表，或在没有配置凭据的环境中运行下文的离线测试。不要让模型发测试任务。首次确认发送的任务就可能消耗积分，没有免费的在线探活。
 
@@ -81,7 +118,7 @@ try {
 npm test
 ```
 
-如已有 Bun 和 [Magpie 源码](https://github.com/yetone/magpie/blob/main/internal/plugin/host.js)，可再验证真实宿主加载、工具参数、拒绝路径和模拟成功回复。将最后一个参数替换为本机的宿主文件路径，Bun 可由 `MAGPIE_BUN` 指定：
+如已有 Bun 和 [Magpie 源码](https://github.com/yetone/magpie/blob/main/internal/plugin/host.js)，可再验证真实宿主加载、MCP 调用、手动模式的本地登录、模型列表、拒绝探测、模拟成功回复和重放拦截。将最后一个参数替换为本机的宿主文件路径，Bun 可由 `MAGPIE_BUN` 指定：
 
 ```sh
 node test/host.mjs /path/to/magpie/internal/plugin/host.js
@@ -90,3 +127,5 @@ node test/host.mjs /path/to/magpie/internal/plugin/host.js
 两组测试均使用虚构地址并替换网络请求，不需要真实账号，不验证在线权限、扣费或外部应用执行结果。
 
 参考：[Magpie 插件工具](https://usemagpie.ai/docs/zh/plugins#tools) · [SureThing Webhook 协议](https://surething.io/docs/integrations/agent-webhooks) · [方案与积分](https://surething.io/pricing)
+
+设计参考：[Johorion/magpie-surething](https://github.com/Johorion/magpie-surething) 的 Agent 模型入口思路。本实现独立编写，只支持官方付费 Webhook，与 SureThing 无隶属关系。

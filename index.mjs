@@ -1,54 +1,8 @@
-// Magpie's Plugin tools hook. No account discovery, registration, or network
-// traffic on load: only send.execute can spend SureThing credits.
+import { ToolError, containsCredential, request } from "./request.mjs"
+import { manualProvider } from "./provider.mjs"
+
 const TIMEOUT_MS = 70_000
 const CHECK_RUN = "任务可能仍在运行，请先查看 SureThing 项目对话，不要自动重发。"
-
-class ToolError extends Error {}
-
-function endpoint() {
-  const raw = process.env.SURETHING_WEBHOOK_URL
-  const host = process.env.SURETHING_WEBHOOK_HOST?.trim().toLowerCase()
-  if (!raw || !host) {
-    throw new ToolError("未启用：请在本机配置 SURETHING_WEBHOOK_URL 和 SURETHING_WEBHOOK_HOST，再重启 Magpie。不要在对话中发送凭据。")
-  }
-  // The public contract specifies no fixed deployment hostname or URL path.
-  // Pin the exact origin from the user's generated URL; never accept it as a tool argument.
-  let url
-  try { url = new URL(raw) } catch { /* URL errors may include the credential. */ }
-  if (!url || !/^https:\/\//i.test(raw) || /[\s\\#\x00-\x1f\x7f]/.test(raw) ||
-      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*surething\.io$/.test(host) ||
-      url.hostname !== host || url.port || url.username || url.password ||
-      (url.pathname === "/" && !url.search) || url.searchParams.has("stream")) {
-    throw new ToolError("Webhook 地址无效或与指定主机不符。请在本机检查官方生成的 HTTPS 地址和主机名。")
-  }
-  return url
-}
-
-function requestBody(args) {
-  // Magpie passes JSON Schema through to MCP clients. The tool checks it.
-  if (!args || typeof args !== "object" || Array.isArray(args) ||
-      Object.keys(args).some(key => key !== "text" && key !== "confirm") ||
-      !Object.hasOwn(args, "text") || typeof args.text !== "string" || !args.text.trim()) {
-    throw new ToolError("仅接受非空的 text 和明确的 confirm，不接受地址、密钥或其他参数。")
-  }
-  if (!Object.hasOwn(args, "confirm") || args.confirm !== true) {
-    throw new ToolError("尚未发送。请先向用户确认本次任务原文、应用权限和积分消耗，再传入 confirm: true。")
-  }
-  if (args.text.length > 32_000 || [...args.text].length > 16_000) {
-    throw new ToolError("消息超过 16,000 个字符，未发送。请先缩短消息。")
-  }
-  const body = JSON.stringify({ text: args.text })
-  if (new TextEncoder().encode(body).length > 256 * 1024) {
-    throw new ToolError("请求超过 256 KB，未发送。")
-  }
-  return body
-}
-
-// Never relay raw errors, server messages, response metadata, or a reflected URL.
-function containsCredential(text, url) {
-  return text.includes(process.env.SURETHING_WEBHOOK_URL) ||
-    text.includes(url.href) || text.includes(url.pathname + url.search)
-}
 
 async function readJSON(response) {
   // Bound the actual decoded body as well as avoiding untrusted error pages.
@@ -109,11 +63,8 @@ export default async function SureThing() {
   let starts = []
   let retryAt = 0
 
-  async function execute(args, ctx) {
-    const body = requestBody(args)
-    const url = endpoint()
-    if (containsCredential(args.text, url)) throw new ToolError("任务包含 Webhook 凭据，未发送。")
-    if (ctx?.abort?.aborted) throw new ToolError("调用已取消，未发送。")
+  async function submit({ body, url }, abort) {
+    if (abort?.aborted) throw new ToolError("调用已取消，未发送。")
     if (active) throw new ToolError("已有任务正在提交，未发送新任务。")
     const now = Date.now()
     starts = starts.filter(at => now - at < 60_000)
@@ -122,7 +73,7 @@ export default async function SureThing() {
     }
 
     const timeout = AbortSignal.timeout(TIMEOUT_MS)
-    const signal = ctx?.abort ? AbortSignal.any([ctx.abort, timeout]) : timeout
+    const signal = abort ? AbortSignal.any([abort, timeout]) : timeout
     active = true
     starts.push(now)
     try {
@@ -152,6 +103,10 @@ export default async function SureThing() {
     }
   }
 
+  // Never expose a separate MCP path around the manual provider's grants.
+  if (process.env.SURETHING_MODEL === "manual") return manualProvider(submit)
+  if (process.env.SURETHING_MODEL) throw new Error("SURETHING_MODEL 只支持 manual，或留空使用默认 MCP 工具。")
+
   return {
     tool: {
       send: {
@@ -165,7 +120,7 @@ export default async function SureThing() {
           required: ["text", "confirm"],
           additionalProperties: false,
         },
-        execute,
+        async execute(args, ctx) { return submit(request(args), ctx?.abort) },
       },
     },
   }
