@@ -1,0 +1,12 @@
+{
+  "name": "magpie-surething-agent-tool",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A single, explicitly confirmed SureThing Agent Webhook tool for Magpie (paid plans).",
+  "main": "./index.mjs",
+  "exports": "./index.mjs",
+  "scripts": {
+    "test": "node --test test/plugin.test.mjs"
+  }
+}
